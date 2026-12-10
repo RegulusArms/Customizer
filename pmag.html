@@ -841,7 +841,7 @@
         <button class="btn" id="previewRiskBtn" type="button">Preview print risk areas</button>
       </div>
       <p class="hint" id="previewFadeHint" style="display:none;margin:6px 0 0;text-align:left;">Simulated preview only — shows how the outer edges fade and shift color when printed. Not included in exports.</p>
-      <p class="hint" id="previewCmykHint" style="display:none;margin:6px 0 0;text-align:left;">Simulated preview only — approximates how uploaded photos shift toward printable CMYK colors (shape/text fills are already exact CMYK, so they're unaffected). Not included in exports.</p>
+      <p class="hint" id="previewCmykHint" style="display:none;margin:6px 0 0;text-align:left;">Simulated preview only — shows every layer as it's expected to print in CMYK (approximating US Web Coated SWOP), so colors stay within the printable gamut. Not included in exports.</p>
       <div id="previewRiskLegend" style="display:none;margin:8px 0 0;"></div>
     </div>
 
@@ -1482,7 +1482,7 @@
   // coordinates — userSpaceOnUse so it rotates/scales with the layer and still works on
   // zero-height elements like lines, where objectBoundingBox gradients don't render.
   // (cx, cy) is the content's center and (hw, hh) its half-size in those coordinates.
-  function buildGradientDef(layer, cx, cy, hw, hh){
+  function buildGradientDef(layer, cx, cy, hw, hh, printPreview){
     const g = layer.gradient;
     if (!g) return null;
     hw = Math.max(hw, 0.5);
@@ -1515,8 +1515,9 @@
     const mid = Math.max(0, Math.min(100, g.midpoint == null ? 50 : g.midpoint)) / 100;
     const blend = Math.max(0, Math.min(100, g.blend == null ? 100 : g.blend)) / 100;
     const startAt = mid * (1 - blend), endAt = mid + (1 - mid) * blend;
-    const mix = cmykToHex((c1.c + c2.c) / 2, (c1.m + c2.m) / 2, (c1.y + c2.y) / 2, (c1.k + c2.k) / 2);
-    [[startAt, layer.fillColor], [mid, mix], [endAt, cmykToHex(c2.c, c2.m, c2.y, c2.k)]].forEach(([offset, color]) => {
+    const mix = colorHex({ c: (c1.c + c2.c) / 2, m: (c1.m + c2.m) / 2, y: (c1.y + c2.y) / 2, k: (c1.k + c2.k) / 2 }, printPreview);
+    const start = printPreview ? colorHex(c1, true) : layer.fillColor;
+    [[startAt, start], [mid, mix], [endAt, colorHex(c2, printPreview)]].forEach(([offset, color]) => {
       const stop = document.createElementNS(NS, "stop");
       stop.setAttribute("offset", String(offset));
       stop.setAttribute("stop-color", color);
@@ -1832,6 +1833,160 @@
     return "#" + [r,g,b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
   }
 
+  // ---- printed-color model, used only by "Preview CMYK colors" ----
+  // cmykToHex() above is the naive device conversion the editor and exports use (C100 ->
+  // #00ffff, K100 -> #000000), which no press can actually reproduce. cmykPrintRgb() instead
+  // approximates what that ink prints as on coated stock: a polynomial fit of the US Web
+  // Coated (SWOP) v2 ICC profile (the same fit pdf.js uses for DeviceCMYK), so every result
+  // lands inside a real CMYK gamut — e.g. K100 reads as a soft near-black and C100 as a
+  // duller cyan. Takes 0-100 values, returns floating 0-255 [r, g, b].
+  function cmykPrintRgb(c, m, y, k){
+    c /= 100; m /= 100; y /= 100; k /= 100;
+    const r = 255
+      + c * (-4.387332384609988 * c + 54.48615194189176 * m + 18.82290502165302 * y + 212.25662451639585 * k - 285.2331026137004)
+      + m * (1.7149763477362134 * m - 5.6096736904047315 * y - 17.873870861415444 * k - 5.497006427196366)
+      + y * (-2.5217340131683033 * y - 21.248923337353073 * k + 17.5119270841813)
+      + k * (-21.86122147463605 * k - 189.48180835922747);
+    const g = 255
+      + c * (8.841041422036149 * c + 60.118027045597366 * m + 6.871425592049007 * y + 31.159100130055922 * k - 79.2970844816548)
+      + m * (-15.310361306967817 * m + 17.575251261109482 * y + 131.35250912493976 * k - 190.9453302588951)
+      + y * (4.444339102852739 * y + 9.8632861493405 * k - 24.86741582555878)
+      + k * (-20.737325471181034 * k - 187.80453709719578);
+    const b = 255
+      + c * (0.8842522430003296 * c + 8.078677503112928 * m + 30.89978309703729 * y - 0.23883238689178934 * k - 14.183576799673286)
+      + m * (10.49593273432072 * m + 63.02378494754052 * y + 50.606957656360734 * k - 112.23884253719248)
+      + y * (0.03296041114873217 * y + 115.60384449646641 * k - 193.58209356861505)
+      + k * (-22.33816807309886 * k - 180.12613974708367);
+    return [r, g, b].map((v) => Math.max(0, Math.min(255, v)));
+  }
+
+  function cmykPrintHex(c, m, y, k){
+    return "#" + cmykPrintRgb(c, m, y, k).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  }
+
+  // a {c, m, y, k} color as stage content / swatches should show it right now
+  function colorHex(color, printPreview){
+    return (printPreview ? cmykPrintHex : cmykToHex)(color.c, color.m, color.y, color.k);
+  }
+  function displayHex(color){ return colorHex(color, previewCmykOn); }
+
+  // Photos have no CMYK of their own: they print via the same naive RGB -> CMYK split the
+  // dropper uses (K = 1 - max(R,G,B)). This 3D lookup table maps an RGB pixel through that
+  // split and then the print model above; pixels are trilinearly interpolated from it.
+  const PRINT_LUT_N = 33;
+  let printLut = null;
+  function getPrintLut(){
+    if (printLut) return printLut;
+    const N = PRINT_LUT_N;
+    const lut = new Float32Array(N * N * N * 3);
+    let i = 0;
+    for (let ri = 0; ri < N; ri++) for (let gi = 0; gi < N; gi++) for (let bi = 0; bi < N; bi++){
+      const r = ri / (N - 1), g = gi / (N - 1), b = bi / (N - 1);
+      const k = 1 - Math.max(r, g, b);
+      const inv = 1 - k;
+      const c = inv > 0 ? (inv - r) / inv : 0, m = inv > 0 ? (inv - g) / inv : 0, y = inv > 0 ? (inv - b) / inv : 0;
+      const out = cmykPrintRgb(c * 100, m * 100, y * 100, k * 100);
+      lut[i++] = out[0]; lut[i++] = out[1]; lut[i++] = out[2];
+    }
+    printLut = lut;
+    return lut;
+  }
+
+  function convertPixelsToPrint(px){
+    const lut = getPrintLut();
+    const N = PRINT_LUT_N, S = (N - 1) / 255, N2 = N * N;
+    for (let p = 0; p < px.length; p += 4){
+      if (px[p + 3] === 0) continue;
+      const fr = px[p] * S, fg = px[p + 1] * S, fb = px[p + 2] * S;
+      const r0 = Math.min(N - 2, fr | 0), g0 = Math.min(N - 2, fg | 0), b0 = Math.min(N - 2, fb | 0);
+      const dr = fr - r0, dg = fg - g0, db = fb - b0;
+      const base = (r0 * N2 + g0 * N + b0) * 3;
+      for (let ch = 0; ch < 3; ch++){
+        const i000 = base + ch;
+        const c00 = lut[i000] * (1 - db) + lut[i000 + 3] * db;
+        const c01 = lut[i000 + N * 3] * (1 - db) + lut[i000 + N * 3 + 3] * db;
+        const c10 = lut[i000 + N2 * 3] * (1 - db) + lut[i000 + N2 * 3 + 3] * db;
+        const c11 = lut[i000 + N2 * 3 + N * 3] * (1 - db) + lut[i000 + N2 * 3 + N * 3 + 3] * db;
+        const c0 = c00 * (1 - dg) + c01 * dg, c1 = c10 * (1 - dg) + c11 * dg;
+        px[p + ch] = Math.round(c0 * (1 - dr) + c1 * dr);
+      }
+    }
+  }
+
+  // print-preview copies of image layers, keyed by the layer's dataURL: { url } where url
+  // stays null while the (async) conversion runs — the stage shows the original meanwhile
+  // and is rebuilt once it's ready. Long sides are capped, as this is display-only.
+  const printPreviewCache = new Map();
+  const PRINT_PREVIEW_MAX_PX = 2400;
+  function printPreviewHref(layer){
+    const src = layer.dataURL;
+    const hit = printPreviewCache.get(src);
+    if (hit) return hit.url;
+    const entry = { url: null };
+    printPreviewCache.set(src, entry);
+    const done = (url) => {
+      if (printPreviewCache.get(src) !== entry){ if (url !== src) URL.revokeObjectURL(url); return; }
+      entry.url = url;
+      if (previewCmykOn) buildStage();
+    };
+    const im = new Image();
+    im.onload = () => {
+      const scale = Math.min(1, PRINT_PREVIEW_MAX_PX / Math.max(im.naturalWidth, im.naturalHeight, 1));
+      const w = Math.max(1, Math.round(im.naturalWidth * scale)), h = Math.max(1, Math.round(im.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(im, 0, 0, w, h);
+      let data;
+      try{ data = ctx.getImageData(0, 0, w, h); }catch(e){ done(src); return; }
+      convertPixelsToPrint(data.data);
+      ctx.putImageData(data, 0, 0);
+      canvas.toBlob((blob) => done(blob ? URL.createObjectURL(blob) : src), "image/png");
+    };
+    im.onerror = () => done(src);
+    im.src = src;
+    return null;
+  }
+
+  // drops cached previews no current layer uses (or all of them when preview is off)
+  function prunePrintPreviewCache(){
+    const live = new Set(previewCmykOn ? layers.filter((l) => l.type === "image").map((l) => l.dataURL) : []);
+    printPreviewCache.forEach((entry, src) => {
+      if (live.has(src)) return;
+      if (entry.url && entry.url !== src) URL.revokeObjectURL(entry.url);
+      printPreviewCache.delete(src);
+    });
+  }
+
+  // the hue/sat wheel drawn through the print model (at K0, like the CSS wheel), shown in
+  // place of the CSS conic gradient while the CMYK preview is on
+  let printWheelUrl = null;
+  function updateColorWheelPreview(){
+    if (!previewCmykOn){ colorWheel.style.background = ""; return; }
+    if (!printWheelUrl){
+      const size = 320, R = size / 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const img = ctx.createImageData(size, size);
+      for (let py = 0; py < size; py++) for (let px = 0; px < size; px++){
+        const dx = px + 0.5 - R, dy = py + 0.5 - R;
+        const sat = Math.min(1, Math.hypot(dx, dy) / R);
+        let hue = Math.atan2(dx, -dy) * 180 / Math.PI;
+        if (hue < 0) hue += 360;
+        const rgb = hsvToRgb(hue, sat, 1);
+        const out = cmykPrintRgb((1 - rgb.r) * 100, (1 - rgb.g) * 100, (1 - rgb.b) * 100, 0);
+        const i = (py * size + px) * 4;
+        img.data[i] = out[0]; img.data[i + 1] = out[1]; img.data[i + 2] = out[2]; img.data[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      printWheelUrl = canvas.toDataURL("image/png");
+    }
+    colorWheel.style.background = `url(${printWheelUrl}) center / 100% 100% no-repeat`;
+  }
+
   // ---- color wheel (hue/saturation, at full value) <-> CMY, matched to the wheel's ----
   // ---- CSS conic-gradient which starts at the top (hue 0) and sweeps clockwise.     ----
   function hsvToRgb(h, s, v){
@@ -1878,7 +2033,7 @@
     }
     const c = Math.round(layer.color.c), m = Math.round(layer.color.m), y = Math.round(layer.color.y), k = Math.round(layer.color.k);
     cmykReadout.textContent = `C${c} M${m} Y${y} K${k}`;
-    colorSwatch.style.background = layer.fillColor;
+    colorSwatch.style.background = displayHex(layer.color);
     if (document.activeElement !== cmykCInput) cmykCInput.value = c;
     if (document.activeElement !== cmykMInput) cmykMInput.value = m;
     if (document.activeElement !== cmykYInput) cmykYInput.value = y;
@@ -2060,12 +2215,12 @@
     return textEl;
   }
 
-  function createTextGroup(layer){
+  function createTextGroup(layer, printPreview){
     const g = document.createElementNS(NS, "g");
     g.setAttribute("transform", `translate(${-(layer.textOffsetX||0)} ${-(layer.textOffsetY||0)})`);
-    const grad = buildGradientDef(layer, layer.textOffsetX || 0, layer.textOffsetY || 0, (layer.naturalW || 0) / 2, (layer.naturalH || 0) / 2);
+    const grad = buildGradientDef(layer, layer.textOffsetX || 0, layer.textOffsetY || 0, (layer.naturalW || 0) / 2, (layer.naturalH || 0) / 2, printPreview);
     if (grad) g.appendChild(grad.defs);
-    g.appendChild(createTextElement(layer, grad && grad.paint));
+    g.appendChild(createTextElement(layer, grad ? grad.paint : (printPreview ? colorHex(layer.color, true) : null)));
     return g;
   }
 
@@ -2082,7 +2237,7 @@
     return "M" + pts.join("L") + "Z";
   }
 
-  function createShapeElement(layer){
+  function createShapeElement(layer, printPreview){
     const hw = layer.naturalW/2, hh = layer.naturalH/2;
     const isLine = layer.shapeKind === "line";
     const filled = !isLine && layer.filled;
@@ -2119,8 +2274,8 @@
     }
     const stroked = isLine || !filled;
     const pad = stroked ? layer.strokeWidth / 2 : 0; // gradient spans the stroke's outer edge too
-    const grad = buildGradientDef(layer, 0, 0, hw + pad, hh + pad);
-    const paint = grad ? grad.paint : layer.fillColor;
+    const grad = buildGradientDef(layer, 0, 0, hw + pad, hh + pad, printPreview);
+    const paint = grad ? grad.paint : (printPreview ? colorHex(layer.color, true) : layer.fillColor);
     if (stroked){
       el.setAttribute("fill", "none");
       el.setAttribute("stroke", paint);
@@ -2889,16 +3044,14 @@
     // shown in the UI, per request.
   }
 
-  // ---- preview-only "CMYK colors" simulation: approximates how uploaded photos (plain  ----
-  // ---- RGB, no CMYK ground truth) will shift once printed — reduced saturation plus a   ----
-  // ---- touch of gamma darkening, mimicking CMYK's narrower gamut and ink dot gain versus ----
-  // ---- an emissive RGB screen. Shape/text layers are already authored directly in CMYK   ----
-  // ---- (their fill is computed from the user's C/M/Y/K values via cmykToHex), so this    ----
-  // ---- preview leaves them untouched — applying it there would double-process an already-----
-  // ---- accurate color. Display-only, like edge fade: never applied to exports.           ----
+  // ---- preview-only "CMYK colors" simulation: every layer (shapes, text, gradients and ----
+  // ---- photos) and the color controls are shown through cmykPrintRgb(), the printed-   ----
+  // ---- color model, so what's on screen stays within a real CMYK gamut. Display-only,  ----
+  // ---- like edge fade: never applied to exports.                                      ----
   function updatePreviewCmykUI(){
     previewCmykBtn.classList.toggle("active", previewCmykOn);
     previewCmykBtn.textContent = previewCmykOn ? "Preview CMYK colors: ON" : "Preview CMYK colors";
+    updateColorWheelPreview();
     // previewCmykHint is kept in the DOM (see its markup) but stays hidden — no longer
     // shown in the UI, per request.
   }
@@ -2945,45 +3098,6 @@
         previewRiskLegend.appendChild(row);
       });
     }
-  }
-
-  function appendCmykPreviewDefs(defs){
-    const filter = document.createElementNS(NS, "filter");
-    filter.id = "cmykPreviewFilter";
-    filter.setAttribute("color-interpolation-filters", "sRGB");
-
-    const saturate = document.createElementNS(NS, "feColorMatrix");
-    saturate.setAttribute("type", "saturate");
-    saturate.setAttribute("values", "0.62");
-    saturate.setAttribute("result", "desaturated");
-    filter.appendChild(saturate);
-
-    // a gamma > 1 darkens midtones, and the linear term caps how bright/dark anything can
-    // get — a stand-in for ink dot gain and paper never reflecting as much light as a
-    // backlit screen, which together are most of why printed photos read as "flatter".
-    const gamma = document.createElementNS(NS, "feComponentTransfer");
-    gamma.setAttribute("in", "desaturated");
-    ["feFuncR", "feFuncG", "feFuncB"].forEach((tag) => {
-      const fn = document.createElementNS(NS, tag);
-      fn.setAttribute("type", "gamma");
-      fn.setAttribute("amplitude", "1");
-      fn.setAttribute("exponent", "1.35");
-      fn.setAttribute("offset", "0");
-      gamma.appendChild(fn);
-    });
-    filter.appendChild(gamma);
-
-    const contrast = document.createElementNS(NS, "feComponentTransfer");
-    ["feFuncR", "feFuncG", "feFuncB"].forEach((tag) => {
-      const fn = document.createElementNS(NS, tag);
-      fn.setAttribute("type", "linear");
-      fn.setAttribute("slope", "0.9");
-      fn.setAttribute("intercept", "0.04");
-      contrast.appendChild(fn);
-    });
-    filter.appendChild(contrast);
-
-    defs.appendChild(filter);
   }
 
   // Builds the pieces (in `defs`) needed to render a second, distorted copy of the layer
@@ -3223,7 +3337,7 @@
     if (fontStyle) defs.appendChild(fontStyle);
     const fadePreviewActive = previewFadeOn && isFadeEligibleShape();
     if (fadePreviewActive) appendEdgeFadeDefs(defs, bg);
-    if (previewCmykOn) appendCmykPreviewDefs(defs);
+    prunePrintPreviewCache();
     stage.appendChild(defs);
 
     // everything below is nested in levelGroup so the optional "level view" rotation
@@ -3255,7 +3369,7 @@
       const layerG = document.createElementNS(NS, "g");
       layerG.id = "layerGroup-" + layer.id;
       layerG.setAttribute("transform", transformString(layer.xform));
-      layerG.appendChild(buildLayerVisual(layer, previewCmykOn && layer.type === "image"));
+      layerG.appendChild(buildLayerVisual(layer, previewCmykOn));
       clipG.appendChild(layerG);
     });
 
@@ -3272,7 +3386,7 @@
         const layerG = document.createElementNS(NS, "g");
         layerG.setAttribute("filter", isGray ? "url(#edgeFadeDistortFilterGray)" : "url(#edgeFadeDistortFilter)");
         layerG.setAttribute("transform", transformString(layer.xform));
-        layerG.appendChild(buildLayerVisual(layer, previewCmykOn && layer.type === "image"));
+        layerG.appendChild(buildLayerVisual(layer, previewCmykOn));
         fadeOverlay.appendChild(layerG);
       });
       clipG.appendChild(fadeOverlay);
@@ -3954,8 +4068,8 @@
   function refreshGradientSwatches(layer){
     if (!layer.gradient) return;
     const c2 = layer.gradient.color2;
-    gradStop1Swatch.style.background = layer.fillColor;
-    gradStop2Swatch.style.background = cmykToHex(c2.c, c2.m, c2.y, c2.k);
+    gradStop1Swatch.style.background = displayHex(layer.color);
+    gradStop2Swatch.style.background = displayHex(c2);
   }
 
   function syncTextControls(){
@@ -4714,6 +4828,7 @@
     previewCmykOn = !previewCmykOn;
     updatePreviewCmykUI();
     buildStage();
+    syncColorControls(); // swatches switch between screen and printed colors
   });
 
   previewRiskBtn.addEventListener("click", () => {
@@ -4872,19 +4987,20 @@
     return `${timestamp}-${shapeSlug}${suffixPart}.${ext}`;
   }
 
-  // `applyCmykPreview` is only ever passed true from the live buildStage() render (see
-  // updatePreviewCmykUI/appendCmykPreviewDefs) — export paths call this with one argument,
-  // so the simulated CMYK color shift never leaks into exported files.
-  function buildLayerVisual(layer, applyCmykPreview){
+  // `printPreview` is only ever passed true from the live buildStage() render (see
+  // updatePreviewCmykUI/cmykPrintRgb) — export paths call this with one argument, so the
+  // simulated printed colors never leak into exported files.
+  function buildLayerVisual(layer, printPreview){
     let el;
     if (layer.type === "text"){
-      el = createTextGroup(layer);
+      el = createTextGroup(layer, printPreview);
     } else if (layer.type === "shape"){
-      el = createShapeElement(layer);
+      el = createShapeElement(layer, printPreview);
     } else {
       el = document.createElementNS(NS, "image");
-      el.setAttributeNS(XLINK, "href", layer.dataURL);
-      el.setAttribute("href", layer.dataURL);
+      const href = (printPreview && printPreviewHref(layer)) || layer.dataURL;
+      el.setAttributeNS(XLINK, "href", href);
+      el.setAttribute("href", href);
       el.setAttribute("x", -layer.naturalW/2);
       el.setAttribute("y", -layer.naturalH/2);
       el.setAttribute("width", layer.naturalW);
@@ -4893,7 +5009,6 @@
       if (layer.flipX || layer.flipY){
         el.setAttribute("transform", `scale(${layer.flipX ? -1 : 1} ${layer.flipY ? -1 : 1})`);
       }
-      if (applyCmykPreview) el.setAttribute("filter", "url(#cmykPreviewFilter)");
     }
     const opacity = layer.opacity == null ? 100 : layer.opacity;
     if (opacity < 100) el.setAttribute("opacity", String(Math.max(0, Math.min(100, opacity)) / 100));
