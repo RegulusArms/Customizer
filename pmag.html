@@ -784,6 +784,141 @@
     justify-content:flex-end;
     gap:8px;
   }
+  /* ---- print-zone guide (shown on load) ---- */
+  .modal-box.modal-scroll{
+    max-height:calc(100vh - 40px);
+    overflow-y:auto;
+  }
+  .modal-title{
+    margin:0 0 6px;
+    font-size:17px;
+    font-weight:700;
+    color:var(--text);
+  }
+  .zone-guide{
+    display:flex;
+    gap:18px;
+    align-items:flex-start;
+    margin:0 0 16px;
+  }
+  .zone-guide-panel{
+    flex:none;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:6px;
+  }
+  .zone-guide-panel img{
+    display:block;
+    height:260px;
+    width:auto;
+    padding:10px;
+    border-radius:10px;
+    border:1px solid var(--panel-border);
+    background:#ffffff; /* fixed light backdrop so the black edge zones stay visible in dark theme */
+  }
+  .zone-guide-cards{
+    flex:1;
+    min-width:0;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+  }
+  .zone-card{
+    display:flex;
+    gap:12px;
+    align-items:center;
+    padding:10px;
+    border-radius:10px;
+    border:1px solid var(--panel-border);
+    background:var(--hover-bg);
+  }
+  .zone-card svg{
+    flex:none;
+    width:96px;
+    height:64px;
+    border-radius:6px;
+  }
+  .zone-card-title{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-size:13.5px;
+    font-weight:700;
+    color:var(--text);
+    margin:0 0 3px;
+  }
+  .zone-swatch{
+    display:inline-block;
+    width:13px;
+    height:13px;
+    border-radius:3px;
+    border:1px solid rgba(0,0,0,0.3);
+    flex:none;
+  }
+  .zone-card-text{
+    margin:0;
+    font-size:12.5px;
+    line-height:1.45;
+    color:var(--muted);
+  }
+  .zone-disclaimer{
+    margin:0 0 16px;
+    padding:10px 12px;
+    border-radius:8px;
+    border-left:4px solid #d9822b;
+    background:rgba(217,130,43,0.12);
+    font-size:12.5px;
+    line-height:1.5;
+    color:var(--text);
+  }
+  .quality-warning{
+    display:flex;
+    gap:12px;
+    align-items:center;
+    margin:0 0 16px;
+    padding:10px 12px;
+    border-radius:8px;
+    border-left:4px solid #d9822b;
+    background:rgba(217,130,43,0.12);
+  }
+  .quality-warning svg{
+    flex:none;
+    width:150px;
+    height:72px;
+    border-radius:6px;
+  }
+  .quality-warning p{
+    margin:0;
+    font-size:12.5px;
+    line-height:1.5;
+    color:var(--text);
+  }
+  .zone-examples-grid{
+    display:grid;
+    grid-template-columns:repeat(3, 1fr);
+    gap:10px;
+    margin:0 0 12px;
+  }
+  .zone-examples-grid a{
+    display:block;
+    border-radius:8px;
+    overflow:hidden;
+    border:1px solid var(--panel-border);
+    background:var(--stage-bg);
+    aspect-ratio:3 / 4;
+  }
+  .zone-examples-grid img{
+    display:block;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+  }
+  @media (max-width:560px){
+    .zone-examples-grid{grid-template-columns:1fr;}
+    .zone-guide{flex-direction:column;align-items:center;}
+    .zone-guide-panel img{height:200px;}
+  }
   .modal-actions .btn-primary{
     width:auto;
   }
@@ -843,6 +978,9 @@
       <p class="hint" id="previewFadeHint" style="display:none;margin:6px 0 0;text-align:left;">Simulated preview only — shows how the outer edges fade and shift color when printed. Not included in exports.</p>
       <p class="hint" id="previewCmykHint" style="display:none;margin:6px 0 0;text-align:left;">Simulated preview only — shows every layer as it's expected to print in CMYK (approximating US Web Coated SWOP), so colors stay within the printable gamut. Not included in exports.</p>
       <div id="previewRiskLegend" style="display:none;margin:8px 0 0;"></div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn" id="zoneGuideBtn" type="button">What do the panel colors mean?</button>
+      </div>
     </div>
 
     <hr class="sep">
@@ -5717,6 +5855,192 @@
   downloadZipBtn.addEventListener("click", exportZip);
   saveZipMenuBtn.addEventListener("click", exportZip);
 
+  // ---- print-zone guide: explains the panel's grey / dark grey / black color coding.  ----
+  // ---- Shown once every time the editor loads (it carries the "you accept fading in   ----
+  // ---- the black areas" notice, so it isn't dismissable forever), and reopenable from ----
+  // ---- the "What do the panel colors mean?" button.                                   ----
+  const zoneGuideBtn = document.getElementById("zoneGuideBtn");
+  const ZONE_EXAMPLE_IMAGES = [
+    "assets/examples/example-black-area-1.jpg",
+    "assets/examples/example-black-area-2.jpg",
+    "assets/examples/example-black-area-3.jpg"
+  ];
+  // "sharp vs. low quality" comparison graphic for the resolution warning: the same little
+  // sun-over-hills artwork drawn as smooth vectors on the left, and on the right sampled
+  // into big pixels with posterized colors and speckled "ringing" along edges, like an
+  // upscaled, heavily compressed JPEG.
+  function buildLowQualityDemoSvg(){
+    const W = 150, H = 72, half = 74, cell = 6;
+    const sky = (y) => { const t = y / H; return [Math.round(40 + 60*t), Math.round(110 + 70*t), Math.round(200 - 20*t)]; };
+    const sun = { x: 37, y: 30, r: 15 };
+    const hillY = (x) => 54 - 8*Math.sin((x / 74) * Math.PI);
+    function regionAt(x, y){
+      if (y > hillY(x)) return "hill";
+      const dx = x - sun.x, dy = y - sun.y;
+      return (dx*dx + dy*dy <= sun.r*sun.r) ? "sun" : "sky";
+    }
+    function colorAt(x, y){
+      const r = regionAt(x, y);
+      return r === "hill" ? [46, 125, 50] : r === "sun" ? [245, 176, 40] : sky(y);
+    }
+    const q = (v) => Math.min(255, Math.round(v / 48) * 48); // posterize -> color banding
+    let blocks = "";
+    for (let by = 0; by < H; by += cell){
+      for (let bx = 0; bx < half; bx += cell){
+        const c = colorAt(bx + cell/2, by + cell/2);
+        blocks += `<rect x="${half + 2 + bx}" y="${by}" width="${cell}" height="${cell}" fill="rgb(${q(c[0])},${q(c[1])},${q(c[2])})"/>`;
+        // ringing: speckle where a block straddles an edge
+        const region = regionAt(bx + cell/2, by + cell/2);
+        const corners = [regionAt(bx, by), regionAt(bx + cell, by), regionAt(bx, by + cell), regionAt(bx + cell, by + cell)];
+        if (corners.some((k) => k !== region)){
+          const sx = half + 2 + bx + ((bx * 7 + by * 3) % 4), sy = by + ((bx + by * 5) % 4);
+          blocks += `<rect x="${sx}" y="${sy}" width="2" height="2" fill="rgb(${q(255 - c[0])},${q(c[1])},${q(255 - c[2])})" opacity="0.7"/>`;
+        }
+      }
+    }
+    let hillPath = `M0 ${H}`;
+    for (let x = 0; x <= half; x += 2) hillPath += ` L${x} ${hillY(x).toFixed(1)}`;
+    hillPath += ` L${half} ${H}Z`;
+    return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <defs><linearGradient id="lqSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgb(${sky(0)})"/><stop offset="1" stop-color="rgb(${sky(H)})"/></linearGradient>
+      <clipPath id="lqRight"><rect x="${half + 2}" y="0" width="${half}" height="${H}"/></clipPath></defs>
+      <rect width="${half}" height="${H}" fill="url(#lqSky)"/>
+      <circle cx="${sun.x}" cy="${sun.y}" r="${sun.r}" fill="rgb(245,176,40)"/>
+      <path d="${hillPath}" fill="rgb(46,125,50)"/>
+      <g clip-path="url(#lqRight)">${blocks}</g>
+      <rect x="${half}" y="0" width="2" height="${H}" fill="#fff"/>
+      <rect x="3" y="${H - 14}" width="30" height="11" rx="3" fill="rgba(0,0,0,.55)"/>
+      <text x="18" y="${H - 5.5}" font-size="8" font-family="sans-serif" fill="#fff" text-anchor="middle">sharp</text>
+      <rect x="${half + 5}" y="${H - 14}" width="50" height="11" rx="3" fill="rgba(0,0,0,.55)"/>
+      <text x="${half + 30}" y="${H - 5.5}" font-size="8" font-family="sans-serif" fill="#fff" text-anchor="middle">low quality</text>
+      <path d="M${W - 13} 3 L${W - 3} 20 L${W - 23} 20Z" fill="#f5b028" stroke="#231f20" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M${W - 13} 9v5" stroke="#231f20" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="${W - 13}" cy="17" r="1" fill="#231f20"/>
+    </svg>`;
+  }
+  const ZONE_GUIDE_HTML = `
+    <div id="zoneGuideMain">
+    <div class="zone-guide">
+      <div class="zone-guide-panel">
+        <img id="zoneGuidePanelImg" alt="PMAG 30 left panel showing its grey, dark grey and black zones">
+        <div class="export-mockup-label">PMAG 30 panel zones</div>
+      </div>
+      <div class="zone-guide-cards">
+        <div class="zone-card">
+          <svg viewBox="0 0 96 64" aria-hidden="true">
+            <rect width="96" height="64" fill="#231f20"/>
+            <rect x="8" y="6" width="80" height="52" rx="6" fill="#a7a9ac"/>
+            <rect x="16" y="13" width="64" height="38" rx="4" fill="none" stroke="#2e7d32" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <path d="M48 17l4.3 8.8 9.7 1.4-7 6.8 1.7 9.6L48 39l-8.7 4.6 1.7-9.6-7-6.8 9.7-1.4z" fill="#d9822b"/>
+            <circle cx="84" cy="12" r="7" fill="#2e7d32"/>
+            <path d="M80.5 12l2.5 2.5 4.5-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <div class="zone-card-title"><span class="zone-swatch" style="background:#a7a9ac"></span><span class="zone-swatch" style="background:#939598"></span>Grey — safe area</div>
+            <p class="zone-card-text">Keep your main subject (faces, logos, text, anything important) inside the grey boundaries. This is where the print comes out cleanest.</p>
+          </div>
+        </div>
+        <div class="zone-card">
+          <svg viewBox="0 0 96 64" aria-hidden="true">
+            <rect width="96" height="64" fill="#a7a9ac"/>
+            <path d="M0 26h22l6 10h12l6-10h4l6 10h12l6-10h22v38H0z" fill="#58595b"/>
+            <path d="M0 26h22l6 10h12l6-10h4l6 10h12l6-10h22" fill="none" stroke="#231f20" stroke-width="1.4"/>
+            <path d="M34 12v12M62 12v12" stroke="#d9822b" stroke-width="2" stroke-linecap="round"/>
+            <path d="M30 20l4 5 4-5M58 20l4 5 4-5" fill="none" stroke="#d9822b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <div class="zone-card-title"><span class="zone-swatch" style="background:#58595b"></span>Dark grey — indentations / obstructions</div>
+            <p class="zone-card-text">These are ridges, recesses or raised hardware on the magazine. Artwork here gets broken up or blocked, so avoid putting detail there.</p>
+          </div>
+        </div>
+        <div class="zone-card">
+          <svg viewBox="0 0 96 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="zgFadeDark" x1="0" x2="1"><stop offset="0.45" stop-color="#1b3a6b"/><stop offset="1" stop-color="#f4f4f4"/></linearGradient>
+              <linearGradient id="zgFadeLight" x1="0" x2="1"><stop offset="0.45" stop-color="#f2d16b"/><stop offset="1" stop-color="#f4f4f4"/></linearGradient>
+            </defs>
+            <rect width="96" height="31" fill="url(#zgFadeDark)"/>
+            <rect y="33" width="96" height="31" fill="url(#zgFadeLight)"/>
+            <rect x="62" width="34" height="64" fill="none" stroke="#231f20" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <text x="5" y="20" font-size="9" font-family="sans-serif" fill="#fff">dark print</text>
+            <text x="5" y="52" font-size="9" font-family="sans-serif" fill="#5a4a10">light print</text>
+          </svg>
+          <div>
+            <div class="zone-card-title"><span class="zone-swatch" style="background:#231f20"></span>Black — fades to white</div>
+            <p class="zone-card-text">Edges wrap around the curve of the panel and print faded toward white (and may distort). The fade is much more noticeable on darker colored designs.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="zone-disclaimer"><strong>Please note:</strong> if you submit a design with images, graphics or backgrounds placed in the black areas, I'll assume you understand those areas will fade/distort and that you're OK with it.</p>
+    <div class="quality-warning">
+      ${buildLowQualityDemoSvg()}
+      <p><strong>Low resolution warnings:</strong> if the editor warns you that an image's resolution is too low (or that it might not print sharp) and you still send me the design, I'll assume you're OK with the risks that come with a lower quality print — it may come out blurry, pixelated, blocky or with compression artifacts.</p>
+    </div>
+    <p class="hint" style="text-align:left;max-width:none;margin:0 0 14px;">Tip: use "Preview print risk areas" to see these zones over your design, and "Preview edge fade" to simulate the fading.</p>
+    </div>
+    <div id="zoneGuideExamples" style="display:none;">
+      <div class="zone-examples-grid" id="zoneExamplesGrid"></div>
+      <p class="zone-disclaimer">Real printed magazines showing how artwork fades and distorts in the black areas. <strong>How much it fades/distorts will vary</strong> depending on the colors used, how dark they are, and the quality of the image.</p>
+      <p class="hint" style="text-align:left;max-width:none;margin:0 0 14px;">Click a photo to open it full size.</p>
+    </div>`;
+  function showZoneGuideModal(){
+    return queueModal(() => {
+      modalExtra.innerHTML = ZONE_GUIDE_HTML;
+      const img = document.getElementById("zoneGuidePanelImg");
+      if (img) img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(SVG_LEFT);
+      modalBox.classList.add("modal-wide", "modal-scroll");
+      const titleEl = document.createElement("h2");
+      titleEl.className = "modal-title";
+      titleEl.textContent = "Before you design: panel color guide";
+      modalBox.insertBefore(titleEl, modalMessage);
+      const introText = "The panel outline is color coded to show how each area prints:";
+      // second action button: swaps the dialog body between the guide and real print photos
+      // (without closing it). Images only load the first time examples are opened.
+      const mainEl = document.getElementById("zoneGuideMain");
+      const examplesEl = document.getElementById("zoneGuideExamples");
+      const examplesBtn = document.createElement("button");
+      examplesBtn.type = "button";
+      examplesBtn.className = "btn";
+      examplesBtn.textContent = "Show me examples";
+      let showingExamples = false;
+      examplesBtn.addEventListener("click", () => {
+        showingExamples = !showingExamples;
+        if (showingExamples && !examplesEl.dataset.loaded){
+          const grid = document.getElementById("zoneExamplesGrid");
+          ZONE_EXAMPLE_IMAGES.forEach((src, i) => {
+            const a = document.createElement("a");
+            a.href = src;
+            a.target = "_blank";
+            a.rel = "noopener";
+            const img = document.createElement("img");
+            img.src = src;
+            img.alt = "Printed PMAG example " + (i + 1) + " showing fading in the black edge area";
+            a.appendChild(img);
+            grid.appendChild(a);
+          });
+          examplesEl.dataset.loaded = "1";
+        }
+        mainEl.style.display = showingExamples ? "none" : "";
+        examplesEl.style.display = showingExamples ? "" : "none";
+        titleEl.textContent = showingExamples ? "Examples: black (fade) areas" : "Before you design: panel color guide";
+        modalMessage.textContent = showingExamples ? "" : introText;
+        modalMessage.style.display = showingExamples ? "none" : "";
+        examplesBtn.textContent = showingExamples ? "Back to guide" : "Show me examples";
+        modalBox.scrollTop = 0;
+      });
+      modalActionsEl.insertBefore(examplesBtn, modalOkBtn);
+      return openModal(introText, { okLabel: "I understand" }).then(() => {
+        examplesBtn.remove();
+        modalMessage.style.display = "";
+        titleEl.remove();
+        modalBox.classList.remove("modal-wide", "modal-scroll");
+        modalExtra.innerHTML = "";
+      });
+    });
+  }
+  zoneGuideBtn.addEventListener("click", showZoneGuideModal);
+
   // ---- light/dark theme toggle (defaults to dark; see the inline script in <head> ----
   // ---- that applies the saved/default theme before first paint to avoid a flash)   ----
   function applyTheme(theme){
@@ -6108,6 +6432,7 @@
   updateControlsEnabled();
   syncTextControls();
   resetHistoryForFreshLoad("Start");
+  showZoneGuideModal();
 
   // ---- pick up a project file handed off from the landing page, if any ----
   function openHandoffDB(){
